@@ -90,24 +90,26 @@ The `KernelSandbox` is designed for near-zero startup overhead (less than 2 ms) 
 
 #### 1. Landlock LSM (Filesystem Sandboxing)
 
-- **Path Rules**: Compiles an unprivileged Landlock ruleset restricting access to explicitly granted paths.
+- **ABI & Fail-Closed Mode**: Uses `landlock 0.4.7` `ABI::V6` baseline (`CompatLevel::HardRequirement`, masking directory-only `AccessFs` bits on non-directory paths) with optional `ABI::V7` audit flags on Linux `6.18+`, plus `AccessNet` and `Scope::{AbstractUnixSocket, Signal}`.
+- **Path Rules**: Compiles an unprivileged Landlock ruleset restricting access to explicitly granted paths resolved symlink-safely via `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`).
 - **Access Masks**:
   - `Read`: Read files, inspect directory contents, traverse paths (`LANDLOCK_ACCESS_FS_READ_FILE`, `LANDLOCK_ACCESS_FS_READ_DIR`).
-  - `Write`: Write files, truncate, append (`LANDLOCK_ACCESS_FS_WRITE_FILE`).
+  - `Write`: Write files, truncate, append, `Refer`, `MakeSym`, `MakeSock`, `MakeFifo`, `IoctlDev`.
   - `Exec`: Execute binaries (`LANDLOCK_ACCESS_FS_EXECUTE`).
 - All undeclared paths (e.g., `/etc/shadow`, `/root`, other user homes) are denied by the kernel Landlock LSM.
 
-#### 2. Linux Namespaces & Process Isolation
+#### 2. Linux Namespaces & `mu-sandbox-exec` Child Launcher
 
-- **Mount Namespace (`CLONE_NEWNS`)**: Isolated private mount table with read-only root (`/`) and temporary private `/tmp` (tmpfs).
-- **Network Namespace (`CLONE_NEWNET`)**: Default configuration detaches network access entirely, exposing only an unrouted `lo` loopback device.
-- **PID Namespace (`CLONE_NEWPID`)**: Hides host processes; the sandboxed task becomes PID 1 inside its namespace.
-- **User Namespace (`CLONE_NEWUSER`)**: Unprivileged root mapping, preventing real host UID 0 execution.
+- Executed out-of-process via the single-threaded **`mu-sandbox-exec`** helper binary (invoking raw `SYS_clone3` with `CLONE_PIDFD | CLONE_NEW*`) to avoid multi-threaded `CLONE_NEWUSER` `EINVAL` failures in Tokio daemons.
+- **Mount Namespace (`CLONE_NEWNS`)**: Isolated private mount table (`pivot_root`), fresh `/proc` (`subset=pid,hidepid=invisible`), and `tmpfs` `/tmp` (`nodev,nosuid,noexec`, redirecting `TMPDIR` to workspace `.sandbox_tmp` for tools requiring executable temp files).
+- **Network Namespace (`CLONE_NEWNET`)**: `Offline` stages detach network access entirely with only `lo` (`IFF_UP`). `RestrictedCidrs` egress uses `polkit`-scoped system D-Bus `StartTransientUnit` (`IPAddressDeny=any`, `IPAddressAllow=<cidrs>`).
+- **PID / IPC / UTS / CGroup Namespaces (`CLONE_NEWPID`, `CLONE_NEWIPC`, `CLONE_NEWUTS`, `CLONE_NEWCGROUP`)**: Hides host processes and isolates hostnames, IPC queues, and cgroup views.
+- **User Namespace (`CLONE_NEWUSER`)**: Writes `setgroups("deny")` plus single-entry `uid_map`/`gid_map` inside `mu-sandbox-exec`.
 - **Privilege Escalation Prevention (`PR_SET_NO_NEW_PRIVS`)**: Invoked before `execve` to disallow setuid/setgid privilege escalation.
 
 #### 3. Resource Accounting via `cgroupv2`
 
-- Tasks run inside isolated cgroups under `/sys/fs/cgroup/mu-ci-isolation.slice/` (Phase 1 fallback: `/sys/fs/cgroup/mu-isolation/`).
+- Tasks run inside isolated transient units under `/sys/fs/cgroup/mu-ci-isolation.slice/` (`polkit` rules in `/etc/polkit-1/rules.d/50-mu-isolation.rules`).
 - Hard resource caps:
   - `cpu.max`: Quota and period bounding CPU core utilization.
   - `memory.max`: Hard memory limit triggering immediate OOM kills if breached.
@@ -115,7 +117,7 @@ The `KernelSandbox` is designed for near-zero startup overhead (less than 2 ms) 
 
 #### 4. Syscall Filtering via `seccomp-bpf`
 
-- A strict system call filter permits standard computation and I/O while blocking dangerous syscalls: `ptrace`, `chroot`, `mount`, `reboot`, `syslog`, `kexec_load`, `bpf`.
+- Applies an `AUDIT_ARCH_*`-verified cBPF filter post-`pivot_root` across `x86_64`, `aarch64`, and `riscv64`, blocking dangerous syscalls (`ptrace`, `chroot`, `mount`, `umount2`, `pivot_root`, `reboot`, `syslog`, `kexec_load`, `bpf`, `io_uring_*`, `fsopen`/`fsmount`/`move_mount`, `userfaultfd`, and nested `CLONE_NEWUSER`).
 
 #### 5. Bounded Locked Memory Ceiling (`RLIMIT_MEMLOCK`)
 
@@ -140,9 +142,11 @@ ______________________________________________________________________
 
 For workloads requiring complete kernel isolation (untrusted foreign code, untrusted network services, or experimental kernel drivers), MuIsolation provides `HypervisorSandbox` using `/dev/kvm`.
 
-- **Hardware Virtualization Support**:
+- **Hardware Virtualization & VMM Backend**:
+  - Backed by **`qemu-system-{x86_64,riscv64,aarch64}`** (`microvm` on `x86_64`, `virt` on `riscv64`/`aarch64`) paired with Rust **`virtiofsd`**, validating `KVM_GET_API_VERSION == 12`.
   - `x86_64`: Intel VT-x hardware virtualization.
-  - `riscv64`: RISC-V Hypervisor (`H`) extension available on Cluster 0 (`X100`, cores 0–7, mask `0x00FF`, `VLEN = 256`).
+  - `aarch64`: ARMv8 Virtualization Extensions (`Hyp nVHE`).
+  - `riscv64`: RISC-V Hypervisor (`H`) extension available on Cluster 0 (`X100`, cores 0–7, mask `0x00FF`, `VLEN = 256`), with optional on-demand `kvm.ko` loading via `polkit`-gated `mu-kvm-ondemand.service`.
 - **Air-Gapped Guest Boundaries**:
   - Spawns a minimal microVM running a hardened, stripped Linux micro-kernel.
   - Root filesystem mounted via zero-copy read-only `virtio-fs`.

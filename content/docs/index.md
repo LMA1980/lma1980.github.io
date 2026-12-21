@@ -48,8 +48,8 @@ ______________________________________________________________________
 
 - [**`mu-ci-isolation` (`MuIsolation`) Dual-Backend Sandbox Model**](isolation-model.md) (`isolation-model.md` — Issue [#11](https://github.com/LMA1980/lma1980.github.io/issues/11))
   - 3-Layer monotonic privilege attenuation: Host Ceiling (`/etc/mu-isolation/ceiling.yml`) $\\cap$ Repository Profile (`.muci/security.yml`, Phase 1 fallback `.actionrunner/security.yml`) $\\cap$ Task Constraints $\\to$ fail-closed `SecurityGrantDenied`.
-  - `KernelSandbox` (`mu-ci-isolation.slice`): Linux Landlock LSM, namespaces (`CLONE_NEWNS`, `CLONE_NEWNET`, `CLONE_NEWPID`), cgroupv2, `PR_SET_NO_NEW_PRIVS`, seccomp-bpf, bounded `RLIMIT_MEMLOCK` (28 GiB / `29360128 KB`), and conditional `/proc/set_ai_thread` registration on SpacemiT A100 matrix clusters.
-  - `HypervisorSandbox`: Hardware-assisted `/dev/kvm` microVMs on RISC-V Hypervisor (`H`) extension and Intel VT-x.
+  - `KernelSandbox` (`mu-ci-isolation.slice`): Single-threaded `mu-sandbox-exec` (`SYS_clone3`/`openat2`/`pivot_root`, `.sandbox_tmp` scratch isolation), Linux Landlock LSM (`ABI::V6` baseline / `ABI::V7` audit on `6.18+`, `CompatLevel::HardRequirement`), namespaces (`CLONE_NEWNS`, `CLONE_NEWNET`, `CLONE_NEWPID`, `CLONE_NEWUSER`, `CLONE_NEWIPC`, `CLONE_NEWUTS`, `CLONE_NEWCGROUP`), `polkit`-scoped transient unit `RestrictedCidrs` egress (`IPAddressDeny=any`/`IPAddressAllow=`), `AUDIT_ARCH_*` `seccomp-bpf` (`x86_64`, `aarch64`, `riscv64`), bounded `RLIMIT_MEMLOCK` (28 GiB / `29360128K`), and conditional `/proc/set_ai_thread` registration on SpacemiT A100 matrix clusters.
+  - `HypervisorSandbox`: Hardware-assisted `/dev/kvm` microVMs via `qemu-system-{x86_64,riscv64,aarch64}` + Rust `virtiofsd` (`KVM_GET_API_VERSION == 12`, on-demand `kvm.ko` loading on RISC-V Hypervisor `H` extension, Intel VT-x, and ARM64 `Hyp nVHE`).
 
 ### 3. Artifact Registry & Package Distribution
 
@@ -64,7 +64,7 @@ ______________________________________________________________________
 - [**`mu-cd` (`MuConDe`) Continuous Delivery A/B Deployment Guide**](muconde-guide.md) (`muconde-guide.md` — Issue [#15](https://github.com/LMA1980/lma1980.github.io/issues/15))
   - Declarative deployment contracts (`.mucd/MuConDe.yml`, Phase 1 fallback `.muconde/MuConDe.yml`) with automated integration test gating.
   - Idle cluster polling (`active_slots == 0`) and TTL-bounded deployment leases between `mu-cd-controller.service` and `mu-ci-controller.service` to eliminate CI/CD resource contention.
-  - Dual Btrfs subvolumes (`@a` and `@b` under `/srv/mucd/<service>/`, Phase 1 fallback `/srv/muconde/<service>/`) managed by `mu-cd-agent.service` with atomic symlink pointer swaps (`symlink()` + `rename()`).
+  - Dual Btrfs subvolumes (`@a` and `@b` under `/srv/mucd/<service>/`, Phase 1 fallback `/srv/muconde/<service>/`) managed by unprivileged `mu-cd-agent.service` (`polkit` `mu-cd-slot-actuate@.service` + `mu-cd-canary` UID-drop transient sandboxes) with atomic symlink pointer swaps (`symlink()` + `rename()`).
   - Active post-swap health watchdog and sub-second instant rollback (`< 1s`) with automatic candidate digest tainting on `mu-registry`.
 
 ______________________________________________________________________

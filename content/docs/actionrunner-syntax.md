@@ -166,7 +166,7 @@ During pipeline ingestion, ActionRunner converts the `stages` list into an adjac
 
 - **Acyclic Enforcement**: If a circular dependency is detected (e.g. `A -> B -> C -> A`), validation fails immediately with `CycleDetected` referencing the cyclic node path.
 - **Missing Dependency**: Referencing a stage in `depends_on` that does not exist produces a `StageNotFound` validation error.
-- **Deterministic Scheduling**: Independent stages execute concurrently across separate nodes matching worker tags.
+- **Deterministic Scheduling, Priority Scoring & ETA Advisories**: Independent stages execute concurrently across separate nodes matching worker tags. The scheduler ranks runnable DAG stages with a combinatorial priority scorer and publishes split-conformal ETA advisories. Relative `SandboxProfileRequirement` paths are resolved against `stage_dir` and toolchain prefixes before entering `mu-sandbox-exec`.
 
 ### Single-Slot Worker Invariant (`max_concurrent_per_node: 1`)
 

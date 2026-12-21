@@ -156,6 +156,12 @@ ______________________________________________________________________
 
 Once the atomic pointer swap completes and the service is signaled, `mu-cd-agent.service` begins active watchdog monitoring over the configured `bake_window_secs` (e.g. 30 seconds).
 
+### Unprivileged Agent & `polkit` Privilege Split
+
+`mu-cd-agent.service` runs unprivileged as `User=mu-cd-agent` (`NoNewPrivileges=yes`, empty `CapabilityBoundingSet=`). Privileged slot swaps and post-swap restarts cross an explicit `polkit` D-Bus boundary (`/etc/polkit-1/rules.d/50-mu-cd-agent.rules`) invoking allowlisted oneshot `mu-cd-slot-actuate@.service` units, while integration/canary probes drop to a dedicated `User=mu-cd-canary` account launched via `StartTransientUnit` (`Slice=mu-ci-isolation.slice`, `IPAddressDeny=any`, `IPAddressAllow=<scenario.cidrs>`) wrapping `mu-sandbox-exec`.
+
+In the control plane, `mu-cd-controller.service` verifies concurrent 2-parent SSH-signed PR merges via `git merge-tree` before accepting policy updates.
+
 ### Watchdog Verification Checks
 
 During each second of the bake window, the watchdog evaluates three criteria:

@@ -2,23 +2,25 @@
 
 This guide walks you through setting up, ingesting models into, and querying the **Model Runner** inference solution on native RISC-V hardware (SpacemiT Key Stone K3 SoC) and standard development workstations.
 
----
+______________________________________________________________________
 
 ## 1. System Overview & Prerequisites
 
 ### Architecture Highlights
+
 - **Target Hardware**: SpacemiT Key Stone K3 SoC (16 heterogeneous RISC-V cores):
   - **Cluster 0 (`X100`, cores 0–7, mask `0x00FF`)**: Out-of-Order general-purpose compute cores (`2.15 GHz`, `VLEN=256` / `vlenb=32`). Reserved active control plane runs on cores `6–7` (`0x00C0`), health recovery watchdog on core `5` (`0x0020`), and compute workers on cores `0–5` (capped at max 6 threads, `0x003F`).
   - **Cluster 1 (`A100`, cores 8–15, mask `0xFF00`)**: In-Order matrix/AI cores (`1.80 GHz`, `VLEN=1024` / `vlenb=128`, `XSMTVDotII` matrix instructions).
   - **Memory**: 32 GB unified LPDDR4X RAM with bounded `RLIMIT_MEMLOCK` ceiling (28 GiB max for runtime, preserving 3.3 GiB strictly for Linux kernel and OS services).
 - **Daemon Architecture**:
-  - `k3-manager`: Control plane orchestration daemon, DuckDB metadata catalog, and out-of-process OpenAI & Anthropic Claude HTTP front-ends.
-  - `k3-kv`: Policy-free context memory holder maintaining locked shared memory arenas (`mlock`) surviving worker restarts via Unix Domain Sockets (`SCM_RIGHTS`).
-  - `k3-worker`: Cycle-exclusive compute worker process executing forward passes.
-  - `k3-store`: Content-addressed storage and dual-gate garbage collection CLI.
-  - `k3-diag`: Standalone zero-orchestration diagnostic evaluation and jitter benchmarking CLI.
+  - `jero-manager`: Control plane orchestration daemon, DuckDB metadata catalog, modular OpenAI, Anthropic Claude, and M12 multimodal/QoE/CAD-DFM/vertical HTTP front-ends.
+  - `jero-kv-cache` (legacy alias `k3-kv`): Policy-free context memory holder maintaining locked shared memory arenas (`mlock`) surviving worker restarts via Unix Domain Sockets (`SCM_RIGHTS`).
+  - `jero-engine` (legacy alias `k3-worker`): Cycle-exclusive compute worker process executing forward passes with direct `SafeTensors` (`BF16`/`F32`) and oversized `--no-mlock` zero-copy `mmap` model streaming.
+  - `jero-manager-gc` (compatibility alias `k3-store`): Content-addressed storage and dual-gate garbage collection CLI.
+  - `jero-diag` (legacy alias `k3-diag`): Standalone zero-orchestration diagnostic evaluation and jitter benchmarking CLI.
 
 ### Prerequisites
+
 - Linux OS with RISC-V 64-bit support (or macOS/Linux x86_64 for development/mock mode).
 - Storage directories created:
   ```bash
@@ -30,24 +32,27 @@ This guide walks you through setting up, ingesting models into, and querying the
   export K3_STORE_ROOT="/var/lib/jero-manager"
   ```
 
----
+______________________________________________________________________
 
 ## 2. Ingesting Models
 
 Model Runner supports universal ingestion across major formats and sources, deduplicating identical weight bytes via SHA-256 content-addressing.
 
 ### Supported Weight Formats
-| Format | Extension | Capabilities & Validations |
-|---|---|---|
-| **GGUF** | `.gguf` | Binary format (v2/v3). Header validated for magic `GGUF` (`0x46554747`), architecture, quantization type, tensor count, and trained context length (`n_ctx`). |
-| **SafeTensors** | `.safetensors` | 8-byte LE header size checked, JSON header parsed for tensor shapes, validated against buffer bounds. |
-| **OCI / Ollama** | Blobs | OCI manifest layer extraction and format conversion. |
-| **Apache Arrow Flight** | Network Stream | IME-tiled tensor stream for distributed multi-node deployment into zero-copy `memfd`. |
+
+| Format                  | Extension      | Capabilities & Validations                                                                                                                                                                             |
+| ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **GGUF**                | `.gguf`        | Binary format (v2/v3). Header validated for magic `GGUF` (`0x46554747`), architecture, quantization type, tensor count, and trained context length (`n_ctx`).                                          |
+| **SafeTensors**         | `.safetensors` | 8-byte LE header size checked (`100 MiB` cap), JSON header parsed for tensor shapes (`28.8×` faster header parse than GGUF), direct zero-copy `BF16` / `F32` execution without integer requantization. |
+| **OCI / Ollama**        | Blobs          | OCI manifest layer extraction and format conversion.                                                                                                                                                   |
+| **Apache Arrow Flight** | Network Stream | IME-tiled tensor stream for distributed multi-node deployment into zero-copy `memfd`.                                                                                                                  |
 
 ### Ingestion Methods
 
 #### A. Ingesting from Hugging Face Hub
+
 Configure credentials via protected secret file (`/etc/jero-runner/credentials/hf.env`, permissions `0600`):
+
 ```bash
 echo "HF_TOKEN=hf_your_huggingface_token" | sudo tee /etc/jero-runner/credentials/hf.env
 sudo chmod 0600 /etc/jero-runner/credentials/hf.env
@@ -56,14 +61,17 @@ sudo chmod 0600 /etc/jero-runner/credentials/hf.env
 Model acquisition is handled by the isolated source adapter pipeline in `k3-manager` (`jero-manager.service` / `jero-manager-ext@.service`, supporting Hugging Face, Ollama, and local file adapters).
 
 *How it works*:
+
 1. The isolated source adapter streams incoming bytes to `/var/lib/jero-manager/staging/staging_<uuid>.part`.
-2. Simultaneously calculates cryptographic SHA-256 digest on the fly.
-3. Verifies format headers (GGUF magic `0x46554747` or SafeTensors JSON header).
-4. Atomically promotes (`rename()`) the verified artifact into `/var/lib/jero-manager/blobs/sha256/<digest>`.
-5. Registers the manifest in DuckDB (`catalog.duckdb`) and creates a human-browsable alias symlink in `/var/lib/jero-manager/models/huggingface/Qwen/Qwen2.5-7B-Instruct/latest`.
+1. Simultaneously calculates cryptographic SHA-256 digest on the fly.
+1. Verifies format headers (GGUF magic `0x46554747` or SafeTensors JSON header).
+1. Atomically promotes (`rename()`) the verified artifact into `/var/lib/jero-manager/blobs/sha256/<digest>`.
+1. Registers the manifest in DuckDB (`catalog.duckdb`) and creates a human-browsable alias symlink in `/var/lib/jero-manager/models/huggingface/Qwen/Qwen2.5-7B-Instruct/latest`.
 
 #### B. Inspecting and Listing Store Assets (`k3-store`)
+
 The `k3-store` administrative CLI provides verification and inspection across store assets:
+
 ```bash
 # List registered model aliases
 k3-store list aliases
@@ -76,7 +84,9 @@ k3-store list blobs
 ```
 
 #### D. Distributed Multi-Node Provisioning via Apache Arrow Flight
+
 In a multi-board cluster, the control plane host (`k3-manager`) ingests base weights, runs capability filtering, and repacks tensors into hardware-accelerated IME tile layouts. Tensors are streamed to accelerator nodes (`worker-riscv64`) over Apache Arrow Flight:
+
 ```bash
 # On target node: k3-rpcbridge receives FlightData into anonymous memfd
 # 1. Zero disk writes (protects onboard eMMC flash endurance)
@@ -85,16 +95,20 @@ In a multi-board cluster, the control plane host (`k3-manager`) ingests base wei
 # 4. SCM_RIGHTS passes the file descriptor over Unix Domain Socket to k3-worker
 ```
 
----
+______________________________________________________________________
 
 ## 3. Verifying Cryptographic Digests and Architecture Recipes
 
 ### Inspecting Model Manifests & Aliases
+
 Verify registered models using `k3-store inspect`:
+
 ```bash
 k3-store inspect local/qwen/qwen2.5-7b/q4km
 ```
+
 Example Output:
+
 ```text
 Alias:         local/qwen/qwen2.5-7b/q4km
 Manifest Path: /var/lib/jero-manager/manifests/sha256/a8c2f10d...json
@@ -109,22 +123,26 @@ Size Bytes:    4325881856
 ```
 
 ### Architecture Recipe Capability Filtering
+
 Model Runner enforces strict recipe capability filtering (ADR-023, US-20). The runtime verifies that:
+
 1. The declared architecture (`architecture_id`) and minor algorithmic revision (`recipe_version`) match a compiled kernel recipe in `k3-core`.
-2. The tokenizer and chat template definitions in `k3-tokenizer` strictly match the execution recipe.
+1. The tokenizer and chat template definitions in `k3-tokenizer` strictly match the execution recipe.
 
 If an incompatible model or unsupported revision is loaded, Model Runner immediately rejects the load with an explicit error:
+
 ```text
 [capability_mismatch] unsupported architecture 'unsupported_arch': missing compiled recipe version 1.0.0
 ```
 
----
+______________________________________________________________________
 
 ## 4. Running Standalone CLI Evaluation (`k3-diag`)
 
 Before launching background daemons, verify hardware acceleration, memory locking, and token generation using `k3-diag`.
 
 ### A. Single-Prompt Standalone Streaming Evaluation
+
 ```bash
 k3-diag \
   --model /var/lib/jero-manager/blobs/sha256/b7e9411c...bin \
@@ -134,10 +152,13 @@ k3-diag \
   --n-ctx 2048 \
   --max-tokens 64
 ```
+
 *Expected Result*: The prompt is tokenized in-process, pre-flight memory admission checks RAM, weights are locked via `mlock` and `flock(LOCK_SH)`, and tokens stream to stdout unbuffered in real time.
 
 ### B. Multi-Run Jitter & Synchronization Benchmarking
-Verify timing consistency and token determinism across repeated iterations ($N \ge 3$):
+
+Verify timing consistency and token determinism across repeated iterations ($N \\ge 3$):
+
 ```bash
 k3-diag \
   --model /var/lib/jero-manager/blobs/sha256/b7e9411c...bin \
@@ -146,12 +167,16 @@ k3-diag \
   --repeat 5 \
   --summary
 ```
+
 *Output Summary*:
+
 - Output determinism verified: bit-identical tokens across all runs at temperature 0.
 - Mean, Min, Max, and StdDev for TTFT (Time to First Token), decode tokens/sec, and barrier wait overhead.
 
 ### C. SpacemiT IME Matrix Acceleration Benchmarking
+
 Benchmark Cluster 1 (`A100`) IME matrix cores vs Cluster 0 (`X100`):
+
 ```bash
 k3-diag \
   --model /var/lib/jero-manager/blobs/sha256/b7e9411c...bin \
@@ -162,14 +187,16 @@ k3-diag \
 ```
 
 ### D. Exporting a CostProfile Baseline
+
 Export a machine-readable performance profile for the scheduler:
+
 ```bash
 k3-diag \
   --model /var/lib/jero-manager/blobs/sha256/b7e9411c...bin \
   --export-profile /etc/jero-runner/profiles/qwen2.5-7b.json
 ```
 
----
+______________________________________________________________________
 
 ## 5. Starting the System Services
 
@@ -187,10 +214,13 @@ sudo systemctl status jero-kv-cache.service jero-manager.service jero-runner.ser
 ```
 
 Verify that the local endpoints are responsive:
+
 ```bash
 curl -s http://localhost:8080/v1/models | jq .
 ```
+
 Response:
+
 ```json
 {
   "object": "list",
@@ -214,7 +244,7 @@ Response:
 }
 ```
 
----
+______________________________________________________________________
 
 ## 6. Connecting Clients and AI Coding Agents
 
@@ -223,6 +253,7 @@ The `k3-manager` protocol server listens by default on `http://127.0.0.1:8080` (
 ### A. OpenAI Compatible Clients
 
 #### 1. Python (`openai` SDK)
+
 ```python
 from openai import OpenAI
 
@@ -250,6 +281,7 @@ print()
 ```
 
 #### 2. cURL
+
 ```bash
 curl -N -X POST http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
@@ -263,11 +295,12 @@ curl -N -X POST http://localhost:8080/v1/chat/completions \
   }'
 ```
 
----
+______________________________________________________________________
 
 ### B. Anthropic Claude Compatible Clients
 
 #### 1. Python (`anthropic` SDK)
+
 ```python
 import anthropic
 
@@ -290,6 +323,7 @@ print()
 ```
 
 #### 2. cURL with Extended Thinking Delta
+
 ```bash
 curl -N -X POST http://localhost:8080/v1/messages \
   -H "Content-Type: application/json" \
@@ -309,37 +343,42 @@ curl -N -X POST http://localhost:8080/v1/messages \
   }'
 ```
 
----
+______________________________________________________________________
 
 ### C. AI Coding Agents
 
 #### 1. Cline (VS Code Extension)
+
 1. Open **Cline Settings** in VS Code.
-2. Select **API Provider**: `OpenAI Compatible`.
-3. Set **Base URL**: `http://localhost:8080/v1`.
-4. Set **API Key**: `local`.
-5. Set **Model ID**: `Qwen2.5-7B-Instruct`.
-6. Set **Context Window**: `2048` (or your model's configured context limit).
+1. Select **API Provider**: `OpenAI Compatible`.
+1. Set **Base URL**: `http://localhost:8080/v1`.
+1. Set **API Key**: `local`.
+1. Set **Model ID**: `Qwen2.5-7B-Instruct`.
+1. Set **Context Window**: `2048` (or your model's configured context limit).
 
 #### 2. Cursor
+
 1. Go to **Settings** -> **Models**.
-2. Under **OpenAI API Key**, toggle **Override OpenAI Base URL**.
-3. Set URL: `http://localhost:8080/v1`.
-4. Add Model Name: `Qwen2.5-7B-Instruct`.
-5. Select `Qwen2.5-7B-Instruct` as your active chat and editing model.
+1. Under **OpenAI API Key**, toggle **Override OpenAI Base URL**.
+1. Set URL: `http://localhost:8080/v1`.
+1. Add Model Name: `Qwen2.5-7B-Instruct`.
+1. Select `Qwen2.5-7B-Instruct` as your active chat and editing model.
 
 #### 3. Roo-Code
+
 1. Open Roo-Code provider settings.
-2. Select **Anthropic Compatible** or **OpenAI Compatible**.
-3. For Anthropic:
+1. Select **Anthropic Compatible** or **OpenAI Compatible**.
+1. For Anthropic:
    - Base URL: `http://localhost:8080`
    - API Key: `local`
    - Model ID: `Qwen2.5-7B-Instruct`
-4. For OpenAI:
+1. For OpenAI:
    - Base URL: `http://localhost:8080/v1`
 
 #### 4. Continue.dev
+
 Add to your `~/.continue/config.json`:
+
 ```json
 {
   "models": [
@@ -354,7 +393,7 @@ Add to your `~/.continue/config.json`:
 }
 ```
 
----
+______________________________________________________________________
 
 ## 7. Storage Inspection & Garbage Collection
 

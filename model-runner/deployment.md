@@ -2,7 +2,7 @@
 
 This guide describes production deployment, resource isolation, systemd orchestration, storage maintenance, and safe garbage collection for the Model-Runner platform on SpacemiT Key Stone K3 hardware (16 heterogeneous RISC-V cores, 32 GB unified memory).
 
----
+______________________________________________________________________
 
 ## 1. Systemd Architecture & Service Units
 
@@ -37,7 +37,9 @@ Before=slices.target
 [Slice]
 CPUAccounting=yes
 MemoryAccounting=yes
+IOAccounting=yes
 TasksAccounting=yes
+Delegate=cpu cpuset io memory pids
 ```
 
 ### 1.2 Policy-Free KV Memory Holder (`/etc/systemd/system/jero-kv-cache.service`)
@@ -58,12 +60,13 @@ User=jero-runner
 Group=jero-runner
 RuntimeDirectory=jero-runner
 RuntimeDirectoryMode=0755
-ExecStart=/usr/local/bin/k3-kv --socket /run/jero-runner/kv.sock
+# Legacy alias: /usr/local/bin/k3-kv
+ExecStart=/usr/local/bin/jero-kv-cache --socket /run/jero-runner/kv.sock
 Restart=always
 RestartSec=2
 
-# Hard memory bounds: 28 GiB ceiling, preserving ~3.3 GiB OS headroom
-LimitMEMLOCK=29360128
+# Hard memory bounds: 28 GiB ceiling (K suffix required in systemd), preserving ~3.3 GiB OS headroom
+LimitMEMLOCK=29360128K
 MemoryMax=28G
 
 # Sandboxing
@@ -99,13 +102,15 @@ RuntimeDirectory=jero-runner
 RuntimeDirectoryMode=0755
 Environment=K3_STORE_ROOT=/var/lib/jero-manager
 Environment=K3_CATALOG_PATH=/var/lib/jero-manager/catalog.duckdb
+Environment=JERO_DOMAIN_ENFORCEMENT_MODE=strict
 Environment=RUST_LOG=info
-ExecStart=/usr/local/bin/k3-worker --socket /run/jero-runner/worker.sock --listen --model /var/lib/jero-manager/blobs/sha256/b7e9411c52109403a73c1f4e04f981e1136b6f38aa70494cf0785f79a0b98bc9 --cluster x100 --threads 6
+# Legacy binary alias: /usr/local/bin/k3-worker
+ExecStart=/usr/local/bin/jero-engine --socket /run/jero-runner/worker.sock --listen --model /var/lib/jero-manager/blobs/sha256/b7e9411c52109403a73c1f4e04f981e1136b6f38aa70494cf0785f79a0b98bc9 --cluster x100 --threads 6
 Restart=always
 RestartSec=2
 
-# Locked memory ceiling & delegation
-LimitMEMLOCK=29360128
+# Locked memory ceiling & delegation (K suffix required in systemd)
+LimitMEMLOCK=29360128K
 MemoryMax=28G
 
 # Sandboxing & Storage Access
@@ -132,7 +137,8 @@ After=local-fs.target
 Type=oneshot
 User=jero-runner
 Group=jero-runner
-ExecStart=/usr/local/bin/k3-store gc --store-root /var/lib/jero-manager
+# Legacy binary alias: /usr/local/bin/k3-store
+ExecStart=/usr/local/bin/jero-manager-gc gc --store-root /var/lib/jero-manager
 ProtectSystem=full
 ReadWritePaths=/var/lib/jero-manager
 ```
@@ -151,18 +157,18 @@ Persistent=true
 WantedBy=timers.target
 ```
 
----
+______________________________________________________________________
 
 ## 2. Linux Cgroup v2 Isolation & Top-Down Delegation
 
 Model-Runner enforces hardware core isolation using native cgroup v2 domain controllers without container runtimes (runc/Docker):
 
 1. **Top-Down Controller Delegation**: intermediate ancestor directories between `/sys/fs/cgroup/jero-runner.slice` and `.../engines/<model>` strictly write `+cpuset` to `cgroup.subtree_control` in top-down hierarchy order before creating leaf nodes.
-2. **Control Leaf Placement**: `k3-manager` (`jero-manager.service`) moves its process ID into `/sys/fs/cgroup/jero-runner.slice/control/cgroup.procs` and restricts `cpuset.cpus` to cores `6-7` (`0x00C0`), guaranteeing uninterrupted control-plane execution during forward-pass saturation.
-3. **Engine Leaf Placement**: when spawning a worker process (`jero-engine.service`), `k3-manager` creates `/sys/fs/cgroup/jero-runner.slice/engines/<model_id>`, writes the assigned physical core list to `cpuset.cpus` (e.g. `0-5` for X100, `8-15` for A100), and writes the worker PID to `cgroup.procs`.
-4. **Automatic OS Affinity Fallback**: if running in unprivileged test harnesses, non-Linux development hosts, or if `/sys/fs/cgroup` returns `EACCES` / `ENOENT`, the runtime automatically falls back to `sched_setaffinity` syscalls.
+1. **Control Leaf Placement**: `k3-manager` (`jero-manager.service`) moves its process ID into `/sys/fs/cgroup/jero-runner.slice/control/cgroup.procs` and restricts `cpuset.cpus` to cores `6-7` (`0x00C0`), guaranteeing uninterrupted control-plane execution during forward-pass saturation.
+1. **Engine Leaf Placement**: when spawning a worker process (`jero-engine.service`), `k3-manager` creates `/sys/fs/cgroup/jero-runner.slice/engines/<model_id>`, writes the assigned physical core list to `cpuset.cpus` (e.g. `0-5` for X100, `8-15` for A100), and writes the worker PID to `cgroup.procs`.
+1. **Strict Mode vs. Dev Fallback**: With `JERO_DOMAIN_ENFORCEMENT_MODE=strict` (enabled in production `jero-manager.service`), cgroup delegation errors propagate fail-closed and orphaned `engines/<model>` leaves are removed on exit. Unprivileged local development harnesses outside systemd can opt into `sched_setaffinity` fallback.
 
----
+______________________________________________________________________
 
 ## 3. SpacemiT HMP Kernel Invariant: `/proc/set_ai_thread`
 
@@ -172,7 +178,7 @@ On the SpacemiT vendor Linux kernel (`spacemit-hmp`), threads binding to Cluster
 - Attempting to bind regular threads to cores 8–15 without this registration returns `EINVAL`.
 - On vanilla Linux kernels where `/proc/set_ai_thread` does not exist, the runtime skips this registration conditionally.
 
----
+______________________________________________________________________
 
 ## 4. Memory Bounds: Bounded `RLIMIT_MEMLOCK` Ceiling
 
@@ -180,10 +186,10 @@ Setting `RLIMIT_MEMLOCK` to `unlimited` on embedded hardware risks catastrophic 
 
 ### 4.1 Headroom Budget (32 GiB Board)
 
-| Component | Allocation | Rationale |
-|---|---|---|
-| **Linux Kernel & OS Headroom** | `3.3 GiB` – `4.0 GiB` | Kernel slab, TCP buffers, page tables, systemd, DuckDB WAL |
-| **Model Weights & KV Arenas** | `28.0 GiB` (`29,360,128 KB`) | Bounded locked ceiling (`LimitMEMLOCK`) |
+| Component                      | Allocation                   | Rationale                                                    |
+| ------------------------------ | ---------------------------- | ------------------------------------------------------------ |
+| **Linux Kernel & OS Headroom** | `3.3 GiB` – `4.0 GiB`        | Kernel slab, TCP buffers, page tables, systemd, DuckDB WAL   |
+| **Model Weights & KV Arenas**  | `28.0 GiB` (`29,360,128 KB`) | Bounded locked ceiling (`LimitMEMLOCK=29360128K` in systemd) |
 
 ### 4.2 Security Limits Configuration (`/etc/security/limits.d/99-modelrunner.conf`)
 
@@ -195,12 +201,13 @@ jero-runner hard   memlock   29360128
 ```
 
 Verify the limits under the target service account:
+
 ```bash
 sudo -u jero-runner bash -c "ulimit -l"
 # Expected output: 29360128
 ```
 
----
+______________________________________________________________________
 
 ## 5. Content-Addressed Model Store Layout
 
@@ -227,12 +234,13 @@ The store root defaults to `/var/lib/jero-manager` (Phase 1 fallback: `/var/lib/
 ```
 
 ### Security & Path Invariants:
+
 - All path components (source, namespace, name, tag) are validated against directory traversal (`..`, `.`, `/`, `\`, control characters, null bytes).
 - Maximum path component length: 128 characters.
 - Weight files are addressed strictly by 64-character lowercase SHA-256 hexadecimal digests (`^[a-f0-9]{64}$`).
 - Downloaded files are verified in `staging/` before atomic `rename()` promotion into `blobs/sha256/`.
 
----
+______________________________________________________________________
 
 ## 6. DuckDB Catalog Schema & Maintenance
 
@@ -266,17 +274,18 @@ duckdb /var/lib/jero-manager/catalog.duckdb "PRAGMA database_size;"
 duckdb /var/lib/jero-manager/catalog.duckdb "EXPORT DATABASE '/var/backups/jero-manager/snapshot-$(date +%Y%m%d)' (FORMAT PARQUET);"
 ```
 
----
+______________________________________________________________________
 
 ## 7. Safe Dual-Gate Garbage Collection (`k3-store gc`)
 
 Model deletion unlinks only the alias symlink and manifest; physical blobs are reference-counted in DuckDB. Physical reclamation is executed via `k3-store gc`, protected by a mandatory two-gate safety protocol that works even when `k3-manager` is stopped:
 
 1. **Gate 1 (`flock` Advisory Check)**: Active compute workers hold `flock(LOCK_SH)` on their mapped weight blobs. GC attempts to acquire a non-blocking exclusive lock (`flock(fd, LOCK_EX | LOCK_NB)`). If an engine holds a shared lock, Gate 1 fails and the blob is skipped.
-2. **Gate 2 (`/proc/*/maps` Process Scan)**: While holding `LOCK_EX`, GC scans `/proc/*/maps` across all running processes to confirm zero PIDs map the blob's canonical path. If any process maps the blob, Gate 2 fails and the blob is skipped.
-3. **TOCTOU Elimination**: GC verifies device and inode identity (`m_fd.dev() == m_path.dev() && m_fd.ino() == m_path.ino()`) immediately before unlinking.
+1. **Gate 2 (`/proc/*/maps` Process Scan)**: While holding `LOCK_EX`, GC scans `/proc/*/maps` across all running processes to confirm zero PIDs map the blob's canonical path. If any process maps the blob, Gate 2 fails and the blob is skipped.
+1. **TOCTOU Elimination**: GC verifies device and inode identity (`m_fd.dev() == m_path.dev() && m_fd.ino() == m_path.ino()`) immediately before unlinking.
 
 ### Operational GC Commands:
+
 ```bash
 # Preview unreferenced candidates without deleting
 k3-store gc --dry-run

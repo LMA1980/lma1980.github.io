@@ -16,10 +16,10 @@ ______________________________________________________________________
 It replaces scattered ad-hoc logs and standalone SQLite/DuckDB databases with a unified, high-performance telemetry platform that provides:
 
 1. **Zero-Trust Ingestion**: Mutual TLS ingestion server bound to internal `step-ca` certificates with cryptographically enforced Subject Alternative Name (SAN) node identity attribution.
-1. **3-Tier Storage Architecture**: High-speed hot DuckDB (`hot.duckdb`), background Hive-partitioned cold Zstd Parquet files (`signal=<type>/year=YYYY/month=MM/...`), and unified analytical views (`v_*`).
+1. **3-Tier Storage Architecture & Line-Indexed Logs**: High-speed hot DuckDB (`hot.duckdb`) with single-line deduplicated `otel_logs`, inverted token index (`log_inverted_index`), exclusive DB lock, periodic in-process serve-mode Hive-partitioned cold Zstd Parquet compaction (`signal=<type>/year=YYYY/month=MM/...`), strict FIFO time + `statvfs` disk-space eviction, and unified analytical views (`v_*` plus M12 UX/QoE, DFM, and provenance views).
 1. **Hardware-Stratified Regression Engine**: Statistical performance evaluation isolating heterogeneous CPU clusters (e.g. SpacemiT K3 Cluster 0 `X100` $VLEN=256$ vs Cluster 1 `A100` $VLEN=1024$), calculating percentage deltas and Median Absolute Deviation (MAD) modified $z$-scores.
 1. **Rolling Test Flakiness & Canary Bake SLO Evaluators**: Rolling 30-day flip-flop flakiness scoring and automated canary bake SLO health assertion for `MuConDe` deployments.
-1. **Native Antigravity MCP Server (`muobserve-mcp`)**: Model Context Protocol integration exposing 10 specialized observability tools over `stdio` and HTTP/SSE with guarded read-only SQL analytics.
+1. **Native Antigravity MCP Server (`muobserve-mcp`)**: Model Context Protocol integration exposing **12** specialized observability tools over `stdio` and HTTP/SSE with guarded read-only SQL analytics.
 1. **Centralized CI History & Migration CLI (`muobserve-cli`)**: Historical state migration tool (`migrate-actionrunner`) unifying past pipeline runs.
 
 ```mermaid
@@ -108,12 +108,14 @@ ______________________________________________________________________
 - Retains active telemetry for 7 days (`DEFAULT_HOT_RETENTION_DAYS = 7`).
 - Native columnar storage with vectorized execution.
 - Relational tables:
-  - `otel_logs`: Structured OpenTelemetry logs.
+  - `otel_logs`: Single-line deduplicated structured OpenTelemetry logs indexed via `log_inverted_index` and tracked in `log_shards_catalog`.
   - `otel_spans`: Distributed trace spans.
   - `otel_metrics`: System metrics and hardware performance counters.
   - `test_case_runs`: Per-test execution outcomes.
   - `benchmark_runs`: Per-benchmark iteration metrics.
-  - `jobs_history`: Centralized ActionRunner CI job execution records.
+  - `jobs_history`: Centralized CI job execution records.
+- **Compaction, Indexing & Lock Safety**: Periodic in-process serve-mode compaction exports aged slices to Zstd Parquet with timestamp indexes, enforces exclusive DB locking against concurrent writers, and applies strict FIFO time + `statvfs` free-space eviction.
+- **M12 Analytical Views**: Extends `v_*` views with UX/QoE scoring, CAD/DFM gate telemetry, artifact provenance, friction analysis, and QoE SLO tracking.
 
 ### 3.2 Cold Tier: Hive-Partitioned Zstd Parquet Files
 
