@@ -2,7 +2,7 @@
 
 This guide provides diagnostic procedures and resolution runbooks for operational errors, memory exhaustion, architecture rejections, queue saturation, and unresponsive worker recovery on the SpacemiT Key Stone K3 platform.
 
----
+______________________________________________________________________
 
 ## 1. Quick Diagnostic Triage
 
@@ -22,11 +22,11 @@ cat /proc/meminfo | grep -E "MemTotal|MemAvailable|Mlocked"
 cat /sys/fs/cgroup/jero-runner.slice/control/cgroup.procs
 cat /sys/fs/cgroup/jero-runner.slice/control/cpuset.cpus
 
-# 5. List registered blobs and active reference counts
-k3-store list blobs
+# 5. List registered blobs and active reference counts (compatibility alias: k3-store)
+jero-manager-gc list blobs
 ```
 
----
+______________________________________________________________________
 
 ## 2. Diagnostic Runbook for `K3Error` Variants
 
@@ -48,12 +48,12 @@ k3-store list blobs
   ```
 - **Remediation**:
   1. Verify `/etc/security/limits.d/99-modelrunner.conf` has `29360128` (28 GiB).
-  2. Reduce model context window (`n_ctx`) in the operator tuning profile (e.g. reduce from 8192 to 2048 or 4096).
-  3. Unload inactive models via the control-plane API (`AdminCommand::UnregisterModel`) or unlink the model alias (`models/<source>/<namespace>/<name>/<tag>`) via DuckDB catalog / CAS API (`remove_alias`) to decrement blob reference counts.
-  4. Run `k3-store gc` to reclaim orphaned weights.
-  5. In diagnostic or unit test environments, set `n_ctx = 64` per `AGENTS.md` §5.
+  1. Reduce model context window (`n_ctx`) in the operator tuning profile (e.g. reduce from 8192 to 2048 or 4096).
+  1. Unload inactive models via the control-plane API (`AdminCommand::UnregisterModel`) or unlink the model alias (`models/<source>/<namespace>/<name>/<tag>`) via DuckDB catalog / CAS API (`remove_alias`) to decrement blob reference counts.
+  1. Run `k3-store gc` to reclaim orphaned weights.
+  1. In diagnostic or unit test environments, set `n_ctx = 64` per `AGENTS.md` §5.
 
----
+______________________________________________________________________
 
 ### 2.2 `CapabilityMismatch`
 
@@ -69,12 +69,12 @@ k3-store list blobs
   k3-store inspect <alias_or_digest>
   ```
 - **Remediation**:
-  1. Ensure weights are quantized in supported formats: `Q4_K_M`, `Q8_0`, `F16`, or `F32`.
-  2. For synthetic benchmarking, ensure `architecture_id: "synthetic"`.
-  3. For LLM execution on SpacemiT A100 matrix cores, verify the model architecture has a compiled IME recipe (e.g. `qwen3`).
-  4. If importing from HuggingFace, verify that the architecture recipe revision matches the runtime.
+  1. Ensure weights are in supported formats/quantizations (`Q4_K_M`, `Q8_0`, `Q4_0`, `TQ1_0`, `TQ2_0`, `F16`, `BF16` `SafeTensors`, or `F32`). For checkpoints exceeding 32 GiB RAM, pass `--no-mlock` to enable zero-copy shared `mmap` paging (`jero-diag`).
+  1. For synthetic benchmarking, ensure `architecture_id: "synthetic"`.
+  1. For LLM execution on SpacemiT A100 matrix cores, verify the model architecture has a compiled IME recipe (13 modular `jero-arch-*` crates available).
+  1. If importing from HuggingFace, verify that the architecture recipe revision matches the runtime.
 
----
+______________________________________________________________________
 
 ### 2.3 `ContextLengthExceeded`
 
@@ -86,10 +86,10 @@ k3-store list blobs
 - **Root Cause**: The incoming prompt plus requested completion tokens exceeds the pre-allocated fixed context arena bound `n_ctx` (ADR-027). The system rejects the request immediately rather than silently truncating prompt tokens.
 - **Remediation**:
   1. Truncate prior conversational history on the client side.
-  2. Enable client-side sliding window context trimming.
-  3. If memory headroom permits, increase `n_ctx` in the model's tuning profile via the control plane and reload.
+  1. Enable client-side sliding window context trimming.
+  1. If memory headroom permits, increase `n_ctx` in the model's tuning profile via the control plane and reload.
 
----
+______________________________________________________________________
 
 ### 2.4 `QueueSaturated`
 
@@ -102,11 +102,11 @@ k3-store list blobs
 - **Root Cause**: The admission queue for the target model has reached its configured capacity ceiling (default: 64 pending requests). Compute workers are fully saturated.
 - **Remediation**:
   1. Respect the `Retry-After` header in API clients and coding agents (Cline, Cursor, Roo-Code).
-  2. Inspect compute worker CPU utilization on cores 8–15 (A100) or cores 0–5 (X100).
-  3. Enable dynamic idle core lending (`lend_idle_cores = true` / `borrow_idle_cores = true`) to borrow cores from idle models during forward passes.
-  4. Increase `queue_depth_cap` in the model configuration if client wait latency is acceptable.
+  1. Inspect compute worker CPU utilization on cores 8–15 (A100) or cores 0–5 (X100).
+  1. Enable dynamic idle core lending (`lend_idle_cores = true` / `borrow_idle_cores = true`) to borrow cores from idle models during forward passes.
+  1. Increase `queue_depth_cap` in the model configuration if client wait latency is acceptable.
 
----
+______________________________________________________________________
 
 ### 2.5 `AffinityError`
 
@@ -117,9 +117,9 @@ k3-store list blobs
 - **Root Cause**: A compute worker requested core allocation overlapping dedicated active control cores 6–7 (`0x00C0`) or exceeding the 6-core X100 compute cap (`0x003F`).
 - **Remediation**:
   1. Ensure compute workers targeting Cluster 0 (X100) specify a mask within `0x003F` (cores 0–5, max 6 threads).
-  2. Ensure workers targeting Cluster 1 (A100) specify `0xFF00` (cores 8–15, max 8 threads).
+  1. Ensure workers targeting Cluster 1 (A100) specify `0xFF00` (cores 8–15, max 8 threads).
 
----
+______________________________________________________________________
 
 ## 3. Stale Derived Weight Layout Resolution
 
@@ -134,7 +134,7 @@ When a runtime upgrade updates an architecture recipe version (e.g. breaking IME
     ```
   - **Resolution**: Re-acquire the source model weights via the external model source adapter or ingest them into the content-addressed store.
 
----
+______________________________________________________________________
 
 ## 4. Unresponsive Worker Preemption & Watchdog Recovery
 
@@ -158,6 +158,7 @@ Model-Runner isolates the health watchdog on a dedicated spare recovery core (co
 ```
 
 ### Checking Recovery Audit Logs:
+
 ```bash
 journalctl -u jero-runner.service -g "HealthSupervisor"
 # Example log:
@@ -166,7 +167,7 @@ journalctl -u jero-runner.service -g "HealthSupervisor"
 # [HealthSupervisor] Spawned replacement worker (pid 14312, gen 2) re-attached to jero-kv-cache arena. Resuming generation.
 ```
 
----
+______________________________________________________________________
 
 ## 5. Active Holder Inspection (`k3-store who-uses`)
 
@@ -177,6 +178,7 @@ k3-store who-uses 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a
 ```
 
 ### Sample Output:
+
 ```
 Blob: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 Path: /var/lib/jero-manager/blobs/sha256/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08

@@ -1,42 +1,46 @@
 # Model Runner — Full Reference Manual
 
 This manual provides authoritative reference specifications for the **Model Runner** solution:
-1. **[CLI Reference (`k3-store`)](#1-cli-reference-k3-store)**
-2. **[Configuration File Schema (`config.toml` & JSON)](#2-configuration-file-schema)**
-3. **[OpenAI API Protocol Reference](#3-openai-api-protocol-reference)**
-4. **[Anthropic Claude API Protocol Reference](#4-anthropic-claude-api-protocol-reference)**
-5. **[Structured Error Handling & Status Code Reference](#5-structured-error-handling--status-code-reference)**
 
----
+1. **[CLI Reference (`k3-store`)](#1-cli-reference-k3-store)**
+1. **[Configuration File Schema (`config.toml` & JSON)](#2-configuration-file-schema)**
+1. **[OpenAI API Protocol Reference](#3-openai-api-protocol-reference)**
+1. **[Anthropic Claude API Protocol Reference](#4-anthropic-claude-api-protocol-reference)**
+1. **[Structured Error Handling & Status Code Reference](#5-structured-error-handling--status-code-reference)**
+
+______________________________________________________________________
 
 ## 1. CLI Reference (`k3-store`)
 
-`k3-store` is the administrative command-line utility for managing the Model Runner content-addressed store (CAS), inspecting model builds and manifests, querying active process mappings (`who-uses`), and executing safe dual-gate garbage collection (`gc`) (US-18, US-22, ADR-035, ADR-039, ADR-040).
+`k3-store` (canonical binary name: `jero-manager-gc`, compatibility alias: `k3-store`) is the administrative command-line utility for managing the Model Runner content-addressed store (CAS), inspecting model builds and manifests, querying active process mappings (`who-uses`), and executing safe dual-gate garbage collection (`gc`) (US-18, US-22, ADR-035, ADR-039, ADR-040). In addition to OpenAI `/v1/chat/completions` and Anthropic Claude `/v1/messages`, `jero-manager` exposes M12 generative media, QoE evaluation, CAD/DFM verification, provenance, and vertical API endpoints across all 13 `jero-arch-*` recipes.
 
 ### Command Syntax
+
 ```bash
 k3-store [OPTIONS] <COMMAND> [ARGS...]
 ```
 
 ### Global Options
-| Option | Environment Variable | Default | Description |
-|---|---|---|---|
-| `--store-root <PATH>` | `K3_STORE_ROOT` | `/var/lib/jero-manager` | Path to store root directory containing `blobs/`, `manifests/`, `models/`, and `catalog.duckdb` (Phase 1 fallback: `/var/lib/k3`). |
-| `--json` | — | `false` | Emits output in machine-readable, formatted JSON. |
-| `-h, --help` | — | — | Displays the command help screen and exits. |
 
----
+| Option                | Environment Variable | Default                 | Description                                                                                                                        |
+| --------------------- | -------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--store-root <PATH>` | `K3_STORE_ROOT`      | `/var/lib/jero-manager` | Path to store root directory containing `blobs/`, `manifests/`, `models/`, and `catalog.duckdb` (Phase 1 fallback: `/var/lib/k3`). |
+| `--json`              | —                    | `false`                 | Emits output in machine-readable, formatted JSON.                                                                                  |
+| `-h, --help`          | —                    | —                       | Displays the command help screen and exits.                                                                                        |
+
+______________________________________________________________________
 
 ### Commands
 
 #### A. `who-uses <DIGEST>`
+
 Inspects active shared locks and memory mappings for a specific content digest, determining whether the blob is safe for deletion (US-22 Scenario 3, ADR-040).
 
 - **Arguments**:
   - `<DIGEST>`: 64-character lowercase hexadecimal SHA-256 digest (`^[a-f0-9]{64}$`).
 - **Safety Checks**:
   1. **Gate 1 (`flock`)**: Evaluates whether active compute workers hold `flock(LOCK_SH)` on the file.
-  2. **Gate 2 (`/proc/*/maps`)**: Scans all active system processes to verify no process memory maps the blob.
+  1. **Gate 2 (`/proc/*/maps`)**: Scans all active system processes to verify no process memory maps the blob.
 - **Example Usage**:
   ```bash
   # Human-readable inspection
@@ -80,9 +84,10 @@ Inspects active shared locks and memory mappings for a specific content digest, 
   }
   ```
 
----
+______________________________________________________________________
 
 #### B. `gc [--dry-run]`
+
 Safely reclaims unreferenced or stale weight blobs from storage using mandatory dual-gate checks (US-22, ADR-040).
 
 - **Options**:
@@ -108,9 +113,10 @@ Safely reclaims unreferenced or stale weight blobs from storage using mandatory 
   Skipped (Gate 2 actively mapped): []
   ```
 
----
+______________________________________________________________________
 
 #### C. `list [blobs|manifests|aliases]`
+
 Lists registered assets in the DuckDB store catalog.
 
 - **Arguments**:
@@ -124,9 +130,10 @@ Lists registered assets in the DuckDB store catalog.
   k3-store list blobs --json
   ```
 
----
+______________________________________________________________________
 
 #### D. `inspect <ALIAS_OR_DIGEST>`
+
 Resolves a human-browsable model alias or cryptographic digest, displaying manifest metadata and resolved physical file paths on storage.
 
 - **Arguments**:
@@ -144,20 +151,20 @@ Resolves a human-browsable model alias or cryptographic digest, displaying manif
    - `HuggingFaceAdapter`: Downloads models from Hugging Face Hub with optional bearer token credentials.
    - `OllamaAdapter`: Ingests model blobs and extracts manifests from Ollama libraries.
    - `LocalFileAdapter`: Ingests pre-existing `.gguf` and `.safetensors` files from disk.
-2. **Staging & Promotion Pipeline (`StagingPipeline`)**:
+1. **Staging & Promotion Pipeline (`StagingPipeline`)**:
    - Downloads stream to temporary staging files in `/var/lib/jero-manager/staging/staging_<uuid>.part`.
    - On-the-fly streaming SHA-256 digest calculation and format header verification (`GGUF` magic `0x46554747` or SafeTensors JSON).
    - Atomic rename (`promote_staged_blob`) into `/var/lib/jero-manager/blobs/sha256/<digest>`.
-3. **Manifest & Alias Registration (`ContentAddressedStore`)**:
+1. **Manifest & Alias Registration (`ContentAddressedStore`)**:
    - Writes canonical JSON manifest to `/var/lib/jero-manager/manifests/sha256/<manifest_digest>.json`.
    - Records metadata and tracks blob reference counts in DuckDB (`catalog.duckdb`).
    - Creates human-browsable relative symlinks under `/var/lib/jero-manager/models/<source>/<namespace>/<name>/<tag>`.
-4. **Alias Unlinking & Reclamation**:
+1. **Alias Unlinking & Reclamation**:
    - Inactive model aliases are unlinked via the CAS API (`ContentAddressedStore::remove_alias`) or DuckDB catalog operations.
    - Unlinking an alias removes the directory symlinks and decrements the blob reference count in DuckDB without immediately deleting the underlying weight file.
    - Orphaned weights are subsequently reclaimed safely using `k3-store gc`.
 
----
+______________________________________________________________________
 
 ## 2. Configuration File Schema
 
@@ -285,13 +292,14 @@ lend_idle_cores = false
 borrow_idle_cores = false
 ```
 
----
+______________________________________________________________________
 
 ## 3. OpenAI API Protocol Reference
 
 The OpenAI-compatible adapter exposes drop-in endpoints for standard SDKs, coding tools, and applications (US-23, ADR-015, ADR-020, ADR-027, ADR-031).
 
 ### `GET /v1/models`
+
 Retrieves all loaded models in the runtime, explicitly surfacing unprofiled conservative default statuses and actionable tuning advisories (ADR-031).
 
 - **HTTP Request**:
@@ -337,26 +345,28 @@ Retrieves all loaded models in the runtime, explicitly surfacing unprofiled cons
   }
   ```
 
----
+______________________________________________________________________
 
 ### `POST /v1/chat/completions`
+
 Dispatches chat completions supporting synchronous JSON, Server-Sent Events (SSE) streaming with live queue feedback, transparent tool calling pass-through, and protocol-native error handling.
 
 - **Request Headers**:
   - `Content-Type: application/json`
   - `Authorization: Bearer <TOKEN>` *(optional for local loopback)*
 - **Request Parameters**:
-  | Field | Type | Required | Description |
-  |---|---|---|---|
-  | `model` | string | Yes | Logical identifier of the loaded target model. |
-  | `messages` | array | Yes | Array of message objects (`role`, `content`, optional `tool_calls`, `tool_call_id`). |
-  | `stream` | boolean | No | When `true`, streams Server-Sent Events chunks (`Transfer-Encoding: chunked`). |
-  | `temperature` | number | No | Sampling temperature (0.0 for deterministic greedy argmax). |
-  | `max_tokens` | integer | No | Maximum generation token ceiling. |
-  | `tools` | array | No | Pass-through tool specifications with JSON Schema function signatures. |
-  | `tool_choice` | string/object | No | Tool selection directive (`auto`, `none`, or explicit function object). |
+  | Field         | Type          | Required | Description                                                                          |
+  | ------------- | ------------- | -------- | ------------------------------------------------------------------------------------ |
+  | `model`       | string        | Yes      | Logical identifier of the loaded target model.                                       |
+  | `messages`    | array         | Yes      | Array of message objects (`role`, `content`, optional `tool_calls`, `tool_call_id`). |
+  | `stream`      | boolean       | No       | When `true`, streams Server-Sent Events chunks (`Transfer-Encoding: chunked`).       |
+  | `temperature` | number        | No       | Sampling temperature (0.0 for deterministic greedy argmax).                          |
+  | `max_tokens`  | integer       | No       | Maximum generation token ceiling.                                                    |
+  | `tools`       | array         | No       | Pass-through tool specifications with JSON Schema function signatures.               |
+  | `tool_choice` | string/object | No       | Tool selection directive (`auto`, `none`, or explicit function object).              |
 
 #### Streaming SSE Framing Protocol
+
 When `stream: true`, the connection transitions to chunked SSE streaming (`text/event-stream`).
 
 1. **Queue Feedback & Keep-Alive Comments**:
@@ -369,19 +379,19 @@ When `stream: true`, the connection transitions to chunked SSE streaming (`text/
    : queue-position 2
 
    ```
-2. **Initial Assistant Role Frame**:
+1. **Initial Assistant Role Frame**:
    ```http
    data: {"id":"chatcmpl-1a2b3c","object":"chat.completion.chunk","created":1700000000,"model":"Qwen2.5-7B-Instruct","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
 
    ```
-3. **Incremental Content Token Chunks**:
+1. **Incremental Content Token Chunks**:
    ```http
    data: {"id":"chatcmpl-1a2b3c","object":"chat.completion.chunk","created":1700000000,"model":"Qwen2.5-7B-Instruct","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}
 
    data: {"id":"chatcmpl-1a2b3c","object":"chat.completion.chunk","created":1700000000,"model":"Qwen2.5-7B-Instruct","choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}
 
    ```
-4. **Transparent Tool Call Pass-Through**:
+1. **Transparent Tool Call Pass-Through**:
    If the model emits a tool call invocation:
    ```http
    data: {"id":"chatcmpl-1a2b3c","object":"chat.completion.chunk","created":1700000000,"model":"Qwen2.5-7B-Instruct","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_calc_987","type":"function","function":{"name":"calculate_hash","arguments":"{\"input\": \"test\"}"}}]},"finish_reason":null}]}
@@ -389,19 +399,20 @@ When `stream: true`, the connection transitions to chunked SSE streaming (`text/
    data: {"id":"chatcmpl-1a2b3c","object":"chat.completion.chunk","created":1700000000,"model":"Qwen2.5-7B-Instruct","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
    ```
-5. **Stream Termination**:
+1. **Stream Termination**:
    ```http
    data: [DONE]
 
    ```
 
----
+______________________________________________________________________
 
 ## 4. Anthropic Claude API Protocol Reference
 
 The Anthropic Claude adapter provides native compatibility with Claude-oriented developer tools, coding agents, and SDKs (US-24, ADR-015, ADR-020, ADR-027).
 
 ### `POST /v1/messages`
+
 Processes messages requests according to Anthropic protocol specifications, including multi-part content blocks, system prompts, extended thinking deltas, and tool use blocks.
 
 - **Request Headers**:
@@ -409,17 +420,18 @@ Processes messages requests according to Anthropic protocol specifications, incl
   - `x-api-key: <TOKEN>` or `Authorization: Bearer <TOKEN>`
   - `anthropic-version: 2023-06-01`
 - **Request Parameters**:
-  | Field | Type | Required | Description |
-  |---|---|---|---|
-  | `model` | string | Yes | Logical model identifier. |
-  | `messages` | array | Yes | Array of messages. **Invariants**: Array cannot be empty, must begin with role `user`, and roles must strictly alternate (`user` -> `assistant` -> `user`). |
-  | `max_tokens` | integer | Yes | Maximum output tokens. Must be an integer greater than 0. |
-  | `system` | string/array | No | Top-level system prompt instructions. |
-  | `stream` | boolean | No | When `true`, emits Anthropic SSE lifecycle events. |
-  | `thinking` | object | No | Extended thinking configuration: `{"type": "enabled", "budget_tokens": 1024}`. |
-  | `tools` | array | No | Tool definitions schemas (`name`, `description`, `input_schema`). |
+  | Field        | Type         | Required | Description                                                                                                                                                 |
+  | ------------ | ------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `model`      | string       | Yes      | Logical model identifier.                                                                                                                                   |
+  | `messages`   | array        | Yes      | Array of messages. **Invariants**: Array cannot be empty, must begin with role `user`, and roles must strictly alternate (`user` -> `assistant` -> `user`). |
+  | `max_tokens` | integer      | Yes      | Maximum output tokens. Must be an integer greater than 0.                                                                                                   |
+  | `system`     | string/array | No       | Top-level system prompt instructions.                                                                                                                       |
+  | `stream`     | boolean      | No       | When `true`, emits Anthropic SSE lifecycle events.                                                                                                          |
+  | `thinking`   | object       | No       | Extended thinking configuration: `{"type": "enabled", "budget_tokens": 1024}`.                                                                              |
+  | `tools`      | array        | No       | Tool definitions schemas (`name`, `description`, `input_schema`).                                                                                           |
 
 #### Claude Streaming Event Lifecycle
+
 When `stream: true`, the adapter emits the complete sequence of Anthropic protocol events:
 
 1. **Queue Feedback & Keep-Alive**:
@@ -429,13 +441,13 @@ When `stream: true`, the adapter emits the complete sequence of Anthropic protoc
    : queue-position 2
 
    ```
-2. **`message_start`**:
+1. **`message_start`**:
    ```http
    event: message_start
    data: {"type":"message_start","message":{"id":"msg_1001","type":"message","role":"assistant","content":[],"model":"Qwen2.5-7B-Instruct","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":18,"output_tokens":1}}}
 
    ```
-3. **Thinking Block Start & Deltas** *(when `thinking.type == "enabled"`)*:
+1. **Thinking Block Start & Deltas** *(when `thinking.type == "enabled"`)*:
    ```http
    event: content_block_start
    data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
@@ -447,7 +459,7 @@ When `stream: true`, the adapter emits the complete sequence of Anthropic protoc
    data: {"type":"content_block_stop","index":0}
 
    ```
-4. **Text Block Start & Deltas**:
+1. **Text Block Start & Deltas**:
    ```http
    event: content_block_start
    data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
@@ -459,7 +471,7 @@ When `stream: true`, the adapter emits the complete sequence of Anthropic protoc
    data: {"type":"content_block_stop","index":1}
 
    ```
-5. **Tool Use Block** *(when model triggers tool calling)*:
+1. **Tool Use Block** *(when model triggers tool calling)*:
    ```http
    event: content_block_start
    data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_9876","name":"get_weather","input":{}}}
@@ -471,7 +483,7 @@ When `stream: true`, the adapter emits the complete sequence of Anthropic protoc
    data: {"type":"content_block_stop","index":2}
 
    ```
-6. **`message_delta` & `message_stop`**:
+1. **`message_delta` & `message_stop`**:
    ```http
    event: message_delta
    data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":42}}
@@ -481,32 +493,34 @@ When `stream: true`, the adapter emits the complete sequence of Anthropic protoc
 
    ```
 
----
+______________________________________________________________________
 
 ## 5. Structured Error Handling & Status Code Reference
 
 Model Runner translates internal system errors (`K3Error`, `ManagerError`, `ServerError`) into deterministic HTTP status codes and protocol-specific payload structures.
 
 ### Error Mapping Matrix
-| Domain Error / Invariant | CLI Exit Code | HTTP Status | OpenAI Error Response | Claude Error Response | Headers Emitted |
-|---|---|---|---|---|---|
-| **`QueueSaturated`** | 23 | **429** (OpenAI)<br>**529** (Claude) | `code: "rate_limit_exceeded"`<br>`type: "requests"` | `error.type: "overloaded_error"` | `Retry-After: <secs>` |
-| **`ContextLengthExceeded`** | 12 | **400** Bad Request | `code: "context_length_exceeded"`<br>`type: "invalid_request_error"` | `error.type: "invalid_request_error"` | — |
-| **`CapabilityMismatch`** | 10 | **400** Bad Request | `code: "capability_mismatch"`<br>`type: "invalid_request_error"` | `error.type: "invalid_request_error"` | — |
-| **`AffinityError`** | 13 | **400** Bad Request | `code: "affinity_error"`<br>`type: "invalid_request_error"` | `error.type: "invalid_request_error"` | — |
-| **`PayloadTooLarge`** (>10MB) | — | **413** Payload Too Large | `code: "payload_too_large"`<br>`type: "invalid_request_error"` | `error.type: "invalid_request_error"` | — |
-| **`HeadersTooLarge`** (>64KB) | — | **431** Request Header Too Large | `code: "headers_too_large"` | `error.type: "invalid_request_error"` | — |
-| **`ModelNotFound`** | — | **404** Not Found | `code: "model_not_found"` | `error.type: "not_found_error"` | — |
-| **`PriorityOverrideRejected`** | — | **400** Bad Request | `code: "priority_override_rejected"` | `error.type: "invalid_request_error"` | — |
-| **`ConcurrencyLimitExceeded`** | — | **503** Service Unavailable | `code: "concurrency_limit_exceeded"` | `error.type: "overloaded_error"` | — |
-| **`WorkerUnresponsive`** (timeout) | — | **504** Gateway Timeout | `code: "worker_unresponsive"` | `error.type: "timeout_error"` | — |
-| **`InsufficientLockableMemory`** | 11 | **503** Service Unavailable | `code: "insufficient_memory"` | `error.type: "overloaded_error"` | — |
 
----
+| Domain Error / Invariant           | CLI Exit Code | HTTP Status                          | OpenAI Error Response                                                | Claude Error Response                 | Headers Emitted       |
+| ---------------------------------- | ------------- | ------------------------------------ | -------------------------------------------------------------------- | ------------------------------------- | --------------------- |
+| **`QueueSaturated`**               | 23            | **429** (OpenAI)<br>**529** (Claude) | `code: "rate_limit_exceeded"`<br>`type: "requests"`                  | `error.type: "overloaded_error"`      | `Retry-After: <secs>` |
+| **`ContextLengthExceeded`**        | 12            | **400** Bad Request                  | `code: "context_length_exceeded"`<br>`type: "invalid_request_error"` | `error.type: "invalid_request_error"` | —                     |
+| **`CapabilityMismatch`**           | 10            | **400** Bad Request                  | `code: "capability_mismatch"`<br>`type: "invalid_request_error"`     | `error.type: "invalid_request_error"` | —                     |
+| **`AffinityError`**                | 13            | **400** Bad Request                  | `code: "affinity_error"`<br>`type: "invalid_request_error"`          | `error.type: "invalid_request_error"` | —                     |
+| **`PayloadTooLarge`** (>10MB)      | —             | **413** Payload Too Large            | `code: "payload_too_large"`<br>`type: "invalid_request_error"`       | `error.type: "invalid_request_error"` | —                     |
+| **`HeadersTooLarge`** (>64KB)      | —             | **431** Request Header Too Large     | `code: "headers_too_large"`                                          | `error.type: "invalid_request_error"` | —                     |
+| **`ModelNotFound`**                | —             | **404** Not Found                    | `code: "model_not_found"`                                            | `error.type: "not_found_error"`       | —                     |
+| **`PriorityOverrideRejected`**     | —             | **400** Bad Request                  | `code: "priority_override_rejected"`                                 | `error.type: "invalid_request_error"` | —                     |
+| **`ConcurrencyLimitExceeded`**     | —             | **503** Service Unavailable          | `code: "concurrency_limit_exceeded"`                                 | `error.type: "overloaded_error"`      | —                     |
+| **`WorkerUnresponsive`** (timeout) | —             | **504** Gateway Timeout              | `code: "worker_unresponsive"`                                        | `error.type: "timeout_error"`         | —                     |
+| **`InsufficientLockableMemory`**   | 11            | **503** Service Unavailable          | `code: "insufficient_memory"`                                        | `error.type: "overloaded_error"`      | —                     |
+
+______________________________________________________________________
 
 ### Structured Error Examples
 
 #### OpenAI Format (HTTP 429 Queue Saturated)
+
 ```http
 HTTP/1.1 429 Too Many Requests
 Content-Type: application/json
@@ -523,6 +537,7 @@ Retry-After: 5
 ```
 
 #### Claude Format (HTTP 529 Overloaded Error)
+
 ```http
 HTTP/1.1 529 Overloaded
 Content-Type: application/json
@@ -538,6 +553,7 @@ Retry-After: 5
 ```
 
 #### Context Length Exceeded (HTTP 400 Bad Request)
+
 ```http
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
@@ -552,13 +568,13 @@ Content-Type: application/json
 }
 ```
 
----
+______________________________________________________________________
 
 ## 6. Architecture & System Decision Cross-References
 
-| Area | Key System Invariants & ADRs |
-|---|---|
-| **Content Store** | [ADR-035](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-035-store-layout.md) (CAS layout), [ADR-036](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-036-store-location.md) (Secondary storage tiers), [ADR-040](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-040-gc-safety.md) (Dual-gate GC checks) |
-| **Hardware Affinity** | [ADR-007](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-007-control-plane-cores.md) (X100 6-7 control, 5 recovery), [ADR-008](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-008-core-partitioning.md) (Cgroup cpuset isolation), [ADR-041](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-041-isolation-domains.md) (Process isolation) |
-| **Execution & Queues**| [ADR-014](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-014-priority.md) (Operator priority classes), [ADR-015](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-015-admission-queue.md) (Patient admission queues), [ADR-027](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-027-context-window.md) (Context bounds) |
-| **Model Lifecycle** | [ADR-023](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-023-architecture-onboarding.md) (Capability filters), [ADR-028](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-028-a100-premise.md) & [ADR-031](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-031-unprofiled-models.md) (Safe unprofiled defaults), [ADR-038](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-038-derived-weights.md) (IME derived layouts) |
+| Area                   | Key System Invariants & ADRs                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Content Store**      | [ADR-035](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-035-store-layout.md) (CAS layout), [ADR-036](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-036-store-location.md) (Secondary storage tiers), [ADR-040](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-040-gc-safety.md) (Dual-gate GC checks)                                                                                                                              |
+| **Hardware Affinity**  | [ADR-007](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-007-control-plane-cores.md) (X100 6-7 control, 5 recovery), [ADR-008](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-008-core-partitioning.md) (Cgroup cpuset isolation), [ADR-041](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-041-isolation-domains.md) (Process isolation)                                                                                            |
+| **Execution & Queues** | [ADR-014](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-014-priority.md) (Operator priority classes), [ADR-015](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-015-admission-queue.md) (Patient admission queues), [ADR-027](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-027-context-window.md) (Context bounds)                                                                                                                 |
+| **Model Lifecycle**    | [ADR-023](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-023-architecture-onboarding.md) (Capability filters), [ADR-028](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-028-a100-premise.md) & [ADR-031](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-031-unprofiled-models.md) (Safe unprofiled defaults), [ADR-038](https://github.com/LMA1980/jero-runner/blob/main/decisions/ADR-038-derived-weights.md) (IME derived layouts) |
