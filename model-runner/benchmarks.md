@@ -45,13 +45,13 @@ ______________________________________________________________________
 
 Direct machine-readable archives on `bench.lma1980.duckdns.org`:
 
-- **`2026-12a`** (*latest — M11 Jero Engine Architecture & Zero-Copy Paging Pass*): [`manifest.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/manifest.json) | [`results.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/results.json) | [`results.csv`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/results.csv)
-- **`2026-12`** (*10-Profile Multi-Runtime Baseline Matrix*): [`manifest.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12/manifest.json) | [`results.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12/results.json) | [`results.csv`](https://bench.lma1980.duckdns.org/data/batches/2026-12/results.csv)
+- **`2026-12`** (*latest — 10-Profile Multi-Runtime Matrix + M12 Review Outputs*): [`manifest.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12/manifest.json) | [`results.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12/results.json) | [`results.csv`](https://bench.lma1980.duckdns.org/data/batches/2026-12/results.csv)
+- **`2026-12a`** (*M11 Jero Engine Architecture & Zero-Copy Paging Pass*): [`manifest.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/manifest.json) | [`results.json`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/results.json) | [`results.csv`](https://bench.lma1980.duckdns.org/data/batches/2026-12a/results.csv)
 - **`2026-11`** (*archived 57-model 5-way baseline*): [`manifest.json`](https://bench.lma1980.duckdns.org/data/batches/2026-11/manifest.json) | [`results.json`](https://bench.lma1980.duckdns.org/data/batches/2026-11/results.json) | [`results.csv`](https://bench.lma1980.duckdns.org/data/batches/2026-11/results.csv)
 
-### 3.1 Batch `2026-12` — 10-Profile Multi-Runtime Matrix (`2026-12-21 02:26 UTC`)
+### 3.1 Batch `2026-12` — 10-Profile Multi-Runtime Matrix (`latest_batch_id`, updated `2026-12-22 04:38 UTC`)
 
-`79` models × `10` runtime profiles = **`790 / 790`** cells completed (**`419` supported pairs**, batch mean accuracy **`29.46%`**).
+`85` models (`79` catalog + `6` native-recipe M12 media pipelines) × `10` runtime profiles = **`808`** evaluated cells (**`437` supported pairs**, batch mean accuracy **`30.0%`**, `323` cells with `verification.items` / `2,044` non-empty outputs, and **`18` live review artifacts** across all 6 generative media kinds served with sandboxed SVG CSP and byte-range streaming via `bench.lma1980.duckdns.org`). *(Original `2026-12-21 02:26 UTC` causal/baseline sweep: `79` models × `10` profiles = `790 / 790` cells, `419` supported pairs, `29.46%` mean accuracy.)*
 
 | Runtime (`profile_id`)                      | Commit / Pkg | Supported | Prefill Mean / Med / Max (`tok/s`) | Decode Mean / Med / Max (`tok/s`) | Peak RSS (`MiB`) | Mean 5-Pillar Acc | `T=0` Det (`N=3`) |
 | :------------------------------------------ | :----------- | :-------: | :--------------------------------: | :-------------------------------: | :--------------: | :---------------: | :---------------: |
@@ -68,7 +68,7 @@ Direct machine-readable archives on `bench.lma1980.duckdns.org`:
 
 *Note*: `ik-llama-cpp` recorded `64` `build_failed` cells under the RVA23 non-IQK fallback path on `riscv64`.
 
-### 3.2 Batch `2026-12a` — M11 Jero Engine Architecture & Zero-Copy Paging Pass (`2026-12-20 12:54 UTC`)
+### 3.2 Batch `2026-12a` — M11 Jero Engine Architecture & Zero-Copy Paging Pass (`2026-12-22 03:39 UTC`)
 
 Evaluating `LMA1980/jero-engine` `main` @ `261014b0` with zero-copy shared `mmap` paging (`--no-mlock`) across all `79` catalog models × `3` cluster profiles = **`237 / 237`** cells completed (**`228 / 237` = `96.2%` supported**; `100%` of all `76` staged checkpoints, `0` `unsupported_arch`, `0` `runtime_error`, `0` `memlock_exceeded`; `3` optional unstaged checkpoints skipped).
 
@@ -90,11 +90,12 @@ ______________________________________________________________________
 
 ## 4. M12 Multimodal, Spatial, Generative Media, CAD/DFM & Specialized Verticals
 
-`mu-bench` tracks `13` `ModelModality` families (`causal_lm`, `encoder`, `token_classification`, `numerical_tensor`, `graph_scientific`, `audio_understanding`, `text_to_speech`, `text_to_audio`, `text_to_graphic_raster`, `text_to_graphic_vector`, `text_to_video`, `geometry_3d`, `spatial_vision`) across `11` enabled runtimes (adding `whisper-cpp`, `stable-diffusion-cpp`, and `sherpa-onnx` gated via `supported_modalities`). Bounded review artifacts (`<= 8 MiB` per file, fail-closed SVG XSS sanitizer) are served with byte-range streaming and previewed inline in the [`Capabilities`](https://bench.lma1980.duckdns.org/?tab=capabilities) drawer.
+`mu-bench` tracks `13` `ModelModality` families (`causal_lm`, `encoder`, `token_classification`, `numerical_tensor`, `graph_scientific`, `audio_understanding`, `text_to_speech`, `text_to_audio`, `text_to_graphic_raster`, `text_to_graphic_vector`, `text_to_video`, `geometry_3d`, `spatial_vision`) across `11` enabled runtimes (adding `whisper-cpp`, `stable-diffusion-cpp`, and `sherpa-onnx` gated via `supported_modalities`). Bounded review artifacts (`<= 8 MiB` per file, fail-closed SVG XSS sanitizer) are published to replicated object storage and served at `bench.lma1980.duckdns.org` with portal CSP (`media-src 'self' data: blob:; frame-src 'self';`), sandboxed `/*.svg` headers (`sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline';`, `Referrer-Policy: no-referrer`), and HTTP byte-range streaming (`206 Partial Content`) for inline previews in the [`Capabilities`](https://bench.lma1980.duckdns.org/?tab=capabilities) drawer.
 
-On-target SpacemiT K3 certification (`N = 3`, `X100` `0x003F` vs `A100` `0xFF00`) verified:
+On-target SpacemiT K3 certification (`N = 3`, `X100` `0x003F` / `6T` / `vlenb = 32` vs `A100` `0xFF00` / `8T` / `vlenb = 128`, `jero-engine` @ `470a0bc`, `jero-kernels-rvv` @ `efed4af`, `rlimit_memlock_kb = 29,360,128`) verified:
 
-- **`6 / 6` generative media parity pipelines** (`kokoro`, `stable-audio`, `sana`, `svg`, `wan2.1`, `triposr`) producing bit-identical cross-cluster SHA-256 outputs at **`120.0 dB` SNR/PSNR** with fail-closed rejection of unsafe SVG scripts, non-watertight meshes, and quality regressions.
+- **`6 / 6` generative media parity pipelines** (`kokoro`, `stable-audio`, `sana`, `svg`, `wan2.1`, `triposr`) producing bit-identical cross-cluster SHA-256 outputs at **`120.0 dB` SNR/PSNR** (`overall_passed = true`, `6 / 6` `det = true`) with fail-closed rejection of unsafe SVG scripts, non-watertight meshes, and quality regressions. Live `jero-diag --export-media-dir` execution published `18` verified review artifacts (`sample.wav`, `sample.png`, `sample.svg`, `sample_frame0.png`, `sample.glb`) across `3` cluster profiles in batch `2026-12`.
+- **Weight-hydrated video & prompt-driven OpenSCAD `2026.x` synthesis**: `Wan21VideoRecipe` and `LtxVideoRecipe` (`jero-engine` @ `470a0bc`, `generate_with_weights` / `prefill_step`) hydrate real SafeTensors/GGUF `3D-DiT` and `3D-VAE` `causal_conv3d` tensors (`F32`/`F16`/`BF16`/`Q8_0`) with deterministic fallback when absent; `OpenScadManifoldRecipe` adds prompt-driven parametric CSG synthesis (`synthesize_from_prompt`) and live `OpenScadCliGate` execution (`--render --backend=Manifold --export-format=binstl --enable lazy-union` `.3mf` + 4 orthographic PNGs + fail-closed log gate), wired into `jero-manager` @ `753fd5a` (`/v1/cad/{synthesize,verify-dfm}`) with fail-closed HTTP `422` directive rejection (`include`, `use`, `import`, `surface`) and real compiled STL topology verification when `openscad >= 2026.x` is available on the host.
 - **`27 / 27` extended workloads** (`0` `SIGILL`, `det = true` across `N = 3`) spanning TTS/TTA/diffusion/SVG/video/3D, BIO token NLP, CSR GNN, ESM-2 protein encoding, lossless MTP speculative decoding, Anime4K/RIFE/Audio-QoE/OmniParser/FIM-NextEdit, OpenSCAD/STEP CAD-DFM geometry checks, and V1–V8 vertical solvers (`SmolVLA`, `Audio2Blendshape`, `Bayer14`/`NILUT`, `WAM` provenance, clinical Hounsfield/ECG, `SocraticTutor`/`FSRS`, `PointPillars`, and CVRP/job-shop/FEA solvers).
 
 ______________________________________________________________________

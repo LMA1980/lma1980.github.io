@@ -21,7 +21,7 @@ ______________________________________________________________________
 - Memory-locked model weight views (`LockedModelWeights`).
 - Paged context memory cache views (`SingleSlotKvArena`).
 
-`k3-engine` (repository crate: `jero-engine`) produces three binary targets (`jero-engine`, `jero-worker`, and `jero-diag`) supporting all 13 modular `jero-arch-*` recipes, direct `SafeTensors` (`BF16`/`F32`) execution, `--no-mlock` zero-copy shared `mmap` streaming for oversized MoE checkpoints, and M12 generative media, CAD/DFM, speculative/MTP, QoE, and embodied vertical runtimes:
+`k3-engine` (repository crate: `jero-engine`, `main` @ `470a0bc`) produces three binary targets (`jero-engine`, `jero-worker`, and `jero-diag`) supporting all 13 modular `jero-arch-*` recipes, direct `SafeTensors` (`BF16`/`F32`) execution, `--no-mlock` zero-copy shared `mmap` streaming for oversized MoE checkpoints, and M12 generative media (`Wan21VideoRecipe`/`LtxVideoRecipe` SafeTensors/GGUF weight hydration via `generate_with_weights` and `prefill_step`, plus `jero-diag --dump-media-parity --media-kind <kind> --export-media-dir <dir>` real RVV artifact export), CAD/DFM (`OpenScadManifoldRecipe::synthesize_from_prompt` + `OpenScadCliGate` Manifold subprocess rendering with fail-closed log gating and STL triangle parsing), speculative/MTP, QoE, and embodied vertical runtimes:
 
 1. `jero-engine` / `jero-worker` (legacy alias `k3-worker`): The dedicated compute daemon spawned by `jero-manager` for isolated forward-pass execution.
 1. `jero-diag` (legacy alias `k3-diag`): Standalone CLI diagnostic and benchmarking tool for profiling models across hardware clusters without running the control plane.

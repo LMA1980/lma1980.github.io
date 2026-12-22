@@ -81,7 +81,7 @@ Public repositories composing the solution:
 Complete architectural, developer, and operator documentation for the Jero / Model-Runner ecosystem is published in the portal:
 
 - [**Model Runner Documentation Portal**](model-runner/) — Comprehensive portal landing page.
-- [**SpacemiT K3 AI Runtime Benchmark Report (`mu-bench` / `bench.lma1980.duckdns.org`)**](model-runner/benchmarks.md) — Updated `mu-bench` report summarizing the `2026-12` 10-profile matrix, `2026-12a` M11 Jero Engine pass (`76 / 79` supported, `100%` of staged checkpoints), and M12 multimodal certification, linking directly to the live interactive portal at [`https://bench.lma1980.duckdns.org`](https://bench.lma1980.duckdns.org).
+- [**SpacemiT K3 AI Runtime Benchmark Report (`mu-bench` / `bench.lma1980.duckdns.org`)**](model-runner/benchmarks.md) — Updated `mu-bench` report summarizing the `2026-12` 10-profile matrix (`85` models, `808` evaluated cells, `18` live M12 review artifacts), `2026-12a` M11 Jero Engine pass (`76 / 79` supported, `100%` of staged checkpoints), and M12 multimodal/CAD-DFM certification, linking directly to the live interactive portal at [`https://bench.lma1980.duckdns.org`](https://bench.lma1980.duckdns.org).
 - **End-User Guides**: [Quickstart Guide](model-runner/quickstart.md) | [Full Reference Manual](model-runner/manual.md)
 - **Operator Runbooks**: [Deployment & Maintenance Guide](model-runner/deployment.md) | [Troubleshooting Guide](model-runner/troubleshooting.md) | [Hardware Tuning Guide](model-runner/tuning.md)
 - **Architecture & API**: [Crate Reference Guides](model-runner/docs/crates/) | [Rustdoc API Reference](model-runner/api/)
